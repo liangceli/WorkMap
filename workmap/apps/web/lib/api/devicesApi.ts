@@ -1,5 +1,5 @@
 import { workMapApiGet, workMapApiPost } from "./apiClient";
-import type { ApiClientOptions, WorkMapApiDevice, WorkMapApiDeviceRegistration, WorkMapApiPairingCode, WorkMapApiPairingStatus } from "./apiTypes";
+import type { ApiClientOptions, WorkMapApiDevice, WorkMapApiDeviceRegistration, WorkMapApiPairingCode, WorkMapApiPairingReview, WorkMapApiPairingStatus } from "./apiTypes";
 
 export type RegisterDeviceInput = {
   deviceId?: string;
@@ -26,6 +26,16 @@ export function createDevicePairingCode(clientType: "DESKTOP_AGENT" | "BROWSER_E
 
 export function getDevicePairingStatus(pairingId: string, options?: ApiClientOptions) {
   return workMapApiGet<WorkMapApiPairingStatus>(`/devices/pairing-codes/${pairingId}`, options);
+}
+
+export function reviewDevicePairing(id: string, options?: ApiClientOptions) {
+  return workMapApiGet<WorkMapApiPairingReview>(`/devices/pairing-codes/${encodeURIComponent(id)}/review`, options);
+}
+
+export function approveDevicePairing(id: string, options?: ApiClientOptions) {
+  return workMapApiPost<{ id: string; approved: true }>(
+    `/devices/pairing-codes/${encodeURIComponent(id)}/approve`, { attested: true }, options,
+  );
 }
 
 export function revokeDevice(deviceId: string, options?: ApiClientOptions) {

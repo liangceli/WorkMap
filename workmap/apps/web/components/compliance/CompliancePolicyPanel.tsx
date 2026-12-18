@@ -11,7 +11,8 @@ import {
   updateCompliancePolicyWorkHours,
 } from "../../lib/api/complianceApi";
 import { getWorkMapApiAuthOptions, type WorkMapApiAuthResult } from "../../lib/api/apiAuth";
-import type { WorkMapApiCompliancePolicy } from "../../lib/api/apiTypes";
+import type { WorkMapApiCompliancePolicy, WorkMapApiPairingReview } from "../../lib/api/apiTypes";
+import { approveDevicePairing, reviewDevicePairing } from "../../lib/api/devicesApi";
 import { wm, wmStyles } from "../../lib/theme/workmapTheme";
 
 const visibleItems = [
@@ -170,6 +171,10 @@ export function CompliancePolicyPanel() {
 
   const saveWorkHours = async () => {
     if (!policy) return;
+    if (policy.workdayStart === workdayStart && policy.workdayEnd === workdayEnd) return;
+    if (!window.confirm(
+      `Publish a new notice for ${workdayStart}–${workdayEnd} (${policy.scheduleTimeZone ?? "time zone pending"}) every day? All affected employees must confirm receipt again. Collection may pause even during their previous hours. Offline clients may still use their previous window until it expires.`,
+    )) return;
 
     const auth = await getWorkMapApiAuthOptions();
     if (!auth.available) {
@@ -191,17 +196,12 @@ export function CompliancePolicyPanel() {
       return;
     }
 
-    setPolicy((current) => current
-      ? {
-          ...current,
-          workdayStart: result.data.workdayStart,
-          workdayEnd: result.data.workdayEnd,
-        }
-      : current);
+    setPolicy({ ...policy, ...result.data });
+    if (result.data.id !== policy.id) setAcknowledgedAt(null);
     setWorkdayStart(result.data.workdayStart);
     setWorkdayEnd(result.data.workdayEnd);
     setStatusText(
-      `Collection schedule updated to ${result.data.workdayStart}-${result.data.workdayEnd} ${result.data.scheduleTimeZone ?? "workspace time"}. Paired clients will receive a matching policy lease within five minutes.`,
+      `Notice ${result.data.policyVersion} published. Employees must review and confirm receipt before the extended hours apply.`,
     );
   };
 
@@ -313,7 +313,7 @@ export function CompliancePolicyPanel() {
               {policy.workdayStart}-{policy.workdayEnd} {policy.scheduleTimeZone ?? "time zone pending"}
             </h2>
             <p style={styles.panelText}>
-              App Focus, Browser Focus and any policy-enabled open/runtime collection run only inside this local workspace window. Device health and secure heartbeats may continue outside it. This control extends an active schedule; narrowing it requires a new policy version so existing leases cannot keep a broader window.
+              This window repeats daily, including weekends and holidays. Device health and secure heartbeats may continue outside it. Extending these hours creates a new notice requiring fresh confirmation. This control cannot shorten outstanding permissions.
             </p>
           </div>
           {canManageWorkHours ? (
@@ -323,6 +323,7 @@ export function CompliancePolicyPanel() {
                 <input
                   type="time"
                   value={workdayStart}
+                  disabled={savingWorkHours}
                   onChange={(event) => setWorkdayStart(event.target.value)}
                   style={styles.timeInput}
                 />
@@ -332,6 +333,7 @@ export function CompliancePolicyPanel() {
                 <input
                   type="time"
                   value={workdayEnd}
+                  disabled={savingWorkHours}
                   onChange={(event) => setWorkdayEnd(event.target.value)}
                   style={styles.timeInput}
                 />
@@ -339,10 +341,11 @@ export function CompliancePolicyPanel() {
               <button
                 type="button"
                 onClick={() => void saveWorkHours()}
-                disabled={savingWorkHours}
+                disabled={savingWorkHours || enablingOpenRuntime || enablingDomainOpenRuntime ||
+                  (workdayStart === policy.workdayStart && workdayEnd === policy.workdayEnd)}
                 style={styles.primaryButton}
               >
-                {savingWorkHours ? "Saving schedule..." : "Save work hours"}
+                {savingWorkHours ? "Publishing..." : "Review and extend hours"}
               </button>
             </div>
           ) : null}
@@ -364,7 +367,7 @@ export function CompliancePolicyPanel() {
             <button
               type="button"
               onClick={() => void enableOpenRuntime()}
-              disabled={enablingOpenRuntime}
+              disabled={enablingOpenRuntime || savingWorkHours}
               style={styles.primaryButton}
             >
               {enablingOpenRuntime ? "Creating policy version..." : "Enable and create new policy version"}
@@ -388,7 +391,7 @@ export function CompliancePolicyPanel() {
             <button
               type="button"
               onClick={() => void enableDomainOpenRuntime()}
-              disabled={enablingDomainOpenRuntime}
+              disabled={enablingDomainOpenRuntime || savingWorkHours}
               style={styles.primaryButton}
             >
               {enablingDomainOpenRuntime ? "Creating policy version..." : "Enable and create new policy version"}
@@ -413,21 +416,89 @@ export function CompliancePolicyPanel() {
             </p>
           ) : null}
         </div>
-        <button type="button" onClick={() => setModalOpen(true)} style={styles.primaryButton}>
+        <button type="button" disabled={savingWorkHours || enablingOpenRuntime || enablingDomainOpenRuntime} onClick={() => setModalOpen(true)} style={styles.primaryButton}>
           {policy ? "Review and confirm receipt" : "Review notice"}
         </button>
       </section>
 
+      {canManageWorkHours ? <DeviceAuthorisation /> : null}
       <PolicyAcknowledgementModal
         open={modalOpen}
         busy={acknowledging}
-        policyVersion={policy?.policyVersion}
-        collectOpenRuntime={policy?.collectOpenRuntime}
-        collectDomainOpenRuntime={policy?.collectDomainOpenRuntime}
+        policy={policy}
         onClose={() => setModalOpen(false)}
         onAcknowledge={acknowledgePolicy}
       />
     </div>
+  );
+}
+
+function DeviceAuthorisation() {
+  const [id, setId] = useState("");
+  const [request, setRequest] = useState<WorkMapApiPairingReview | null>(null);
+  const [attested, setAttested] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+
+  async function submit() {
+    if (busy || !id.trim() || (request && !attested)) return;
+    if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id.trim())) {
+      setMessage("Enter the full request ID from Device setup, not the pairing code.");
+      return;
+    }
+    setBusy(true);
+    setMessage("");
+    try {
+      const auth = await getWorkMapApiAuthOptions();
+      if (!auth.available) return setMessage("Sign in to review this request.");
+      if (!request) {
+        const review = await reviewDevicePairing(id.trim(), auth.options);
+        if (!review.ok) return setMessage(review.error);
+        setRequest(review.data);
+        return;
+      }
+      const result = await approveDevicePairing(request.id, auth.options);
+      if (!result.ok) return setMessage(result.error);
+      setMessage("Approved. The employee can now use the code on their device setup page until it expires.");
+      setId("");
+      setRequest(null);
+      setAttested(false);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section style={styles.ackPanel}>
+      <div>
+        <h2 style={styles.panelTitle}>Device authorisation</h2>
+        <p style={styles.panelText}>Use the request ID from Device setup, never a pairing code. Verify the computer with the employee before approving.</p>
+      </div>
+      <label style={{ ...styles.timeField, minWidth: 0, flex: "1 1 320px" }}>Request ID
+        <input style={{ ...styles.timeInput, minWidth: 0 }} disabled={busy} value={id} onChange={(event) => {
+          setId(event.target.value);
+          setRequest(null);
+          setAttested(false);
+          setMessage("");
+        }} />
+      </label>
+      {request ? (
+        <div>
+          <p style={styles.panelTitle}>
+            {request.employee} · {request.clientType === "DESKTOP_AGENT" ? "Desktop Agent" : "Browser Extension"}
+            {request.replacement ? " (replaces the current Desktop Agent)" : ""} · Expires {new Date(request.expiresAt).toLocaleTimeString()}
+          </p>
+          <label style={styles.panelText}>
+            <input type="checkbox" disabled={busy} checked={attested} onChange={(event) => setAttested(event.target.checked)} />{" "}
+            I confirm that the organisation owns or lawfully manages this computer and I am authorised to enable monitoring on it.
+          </label>
+        </div>
+      ) : null}
+      <button type="button" style={styles.primaryButton} onClick={() => void submit()} disabled={busy || !id.trim() || (!!request && !attested)}>
+        {busy ? "Checking..." : request ? "Approve this pairing" : "Review request"}
+      </button>
+      <span role="status" style={styles.panelText}>{message}</span>
+    </section>
   );
 }
 

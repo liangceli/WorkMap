@@ -43,6 +43,16 @@ export class DevicesController {
     return this.pairing.getPairingStatus(context, pairingId);
   }
 
+  @Get("pairing-codes/:pairingId/review")
+  reviewPairing(@CurrentContext() context: RequestContext, @Param("pairingId", ParseUUIDPipe) pairingId: string) {
+    return this.pairing.reviewPairing(context, pairingId);
+  }
+
+  @Post("pairing-codes/:pairingId/approve")
+  approvePairing(@CurrentContext() context: RequestContext, @Param("pairingId", ParseUUIDPipe) pairingId: string, @Body() body: unknown) {
+    return this.pairing.approvePairing(context, pairingId, body);
+  }
+
   @Post(":deviceId/revoke")
   revokeDevice(@CurrentContext() context: RequestContext, @Param("deviceId", ParseUUIDPipe) deviceId: string) {
     return this.pairing.revokeDevice(context, deviceId);

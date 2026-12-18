@@ -390,6 +390,7 @@ export type WorkMapApiPolicyScheduleTimeZone = {
 export type WorkMapApiPolicyWorkHours = {
   id: string;
   policyVersion: string;
+  activeFrom: string;
   workHoursOnly: boolean;
   workdayStart: string;
   workdayEnd: string;
@@ -632,10 +633,16 @@ export type WorkMapApiPairingCode = {
 
 export type WorkMapApiPairingStatus = {
   id: string;
+  approved: boolean;
   clientType: "DESKTOP_AGENT" | "BROWSER_EXTENSION";
   status: "pending" | "paired" | "expired";
   expiresAt: string;
   deviceId: string | null;
+};
+
+export type WorkMapApiPairingReview = Pick<WorkMapApiPairingCode, "id" | "clientType" | "expiresAt"> & {
+  employee: string;
+  replacement: boolean;
 };
 
 export type WorkMapApiActivityIngestResult = {

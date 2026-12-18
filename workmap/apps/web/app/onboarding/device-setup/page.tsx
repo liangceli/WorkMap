@@ -36,6 +36,7 @@ export default function DeviceSetupPage() {
   const browserExtensionDownloadUrl = process.env.NEXT_PUBLIC_WORKMAP_BROWSER_EXTENSION_URL?.trim();
   const router = useRouter();
   const [pairing, setPairing] = useState<WorkMapApiPairingCode | null>(null);
+  const [approvedId, setApprovedId] = useState<string | null>(null);
   const [pairingStatus, setPairingStatus] = useState<WorkMapApiPairingStatus["status"] | null>(null);
   const [pairingState, setPairingState] = useState<"idle" | "loading" | "error">("idle");
   const [pairingMessage, setPairingMessage] = useState("");
@@ -92,6 +93,7 @@ export default function DeviceSetupPage() {
       if (cancelled) return;
       if (result.ok) {
         setPairingStatus(result.data.status);
+        setApprovedId(result.data.approved && result.data.id === pairing.id ? pairing.id : null);
         if (result.data.status === "paired" && result.data.clientType === "DESKTOP_AGENT") {
           setHasPairedDesktopAgent(true);
         }
@@ -156,6 +158,7 @@ export default function DeviceSetupPage() {
 
         <section style={styles.notice}>
           <strong>Before monitoring starts</strong>
+          <span>Use only an authorised company computer and work browser profile. Each new pairing needs approval from your Owner or HR Admin. Request one client at a time and keep this page open.</span>
           <span>Your organisation is responsible for giving affected workers any notice required by applicable Commonwealth, state or territory law, including its identity, purposes, scope, timing, uses, disclosures, retention and contact for questions, access, correction or complaints. CandidGrid&apos;s product notice does not replace that notice.</span>
         </section>
 
@@ -168,7 +171,7 @@ export default function DeviceSetupPage() {
             </div>
             <ol style={styles.setupSteps}>
               <li>Download and open the Windows installer on this employee computer.</li>
-              <li>Generate a Desktop Agent code below and enter it in the Agent window.</li>
+              <li>Request approval below. Once approved, enter the one-time code in the Agent window.</li>
               <li>Wait for the connected confirmation. Future Windows sign-ins start the Agent automatically.</li>
             </ol>
             <div style={styles.actions}>
@@ -178,7 +181,7 @@ export default function DeviceSetupPage() {
                 <span style={styles.downloadUnavailable}>Windows download pending release configuration</span>
               )}
               <button type="button" onClick={() => void createPairing("DESKTOP_AGENT")} disabled={pairingState === "loading"} style={styles.secondaryButton}>
-                Generate Agent code
+                Request Agent pairing
               </button>
             </div>
             <p style={hasPairedDesktopAgent ? styles.readyMessage : styles.requirementMessage}>
@@ -197,7 +200,8 @@ export default function DeviceSetupPage() {
             <ol style={styles.setupSteps}>
               <li>Download the ZIP, extract it to a permanent folder, and do not move or delete that folder.</li>
               <li>Open <code>chrome://extensions</code> or <code>edge://extensions</code>, enable Developer mode, then choose Load unpacked and select the extracted folder.</li>
-              <li>Open the extension details and allow site access, then generate a code below and enter it on the extension Options page.</li>
+              <li>Allow site access, request approval below and enter the approved code in Extension Options.</li>
+              <li>Use Sensitive hostnames to exclude in Options to omit private sites, such as health or banking sites. Save exclusions separately in each work profile.</li>
               <li>Keep the extension enabled when required by your organisation. Future manual updates require replacing the files and selecting Reload on the extensions page.</li>
             </ol>
             <div style={styles.actions}>
@@ -207,7 +211,7 @@ export default function DeviceSetupPage() {
                 <span style={styles.downloadUnavailable}>Extension ZIP pending release configuration</span>
               )}
               <button type="button" onClick={() => void createPairing("BROWSER_EXTENSION")} disabled={pairingState === "loading"} style={styles.secondaryButton}>
-                Generate Extension code
+                Request Extension pairing
               </button>
             </div>
             <p style={hasPairedBrowserExtension ? styles.readyMessage : styles.requirementMessage}>
@@ -221,13 +225,20 @@ export default function DeviceSetupPage() {
         {pairing ? (
           <section style={styles.pairingResult} aria-live="polite">
             <div style={styles.codeBox}>
-              {pairingStatus === "pending" ? <strong style={styles.code}>{pairing.code}</strong> : null}
+              {pairingStatus === "pending" && (approvedId === pairing.id ? (
+                <strong style={styles.code}>{pairing.code}</strong>
+              ) : (
+                <span style={{ overflowWrap: "anywhere" }}>
+                  Ask your Owner or HR Admin to review this request under Compliance → Device authorisation.
+                  Share only this request ID: <strong>{pairing.id}</strong>. The pairing code will appear here after approval.
+                </span>
+              ))}
               <span>
                 {pairingStatus === "paired"
                   ? `${pairing.clientType === "DESKTOP_AGENT" ? "Desktop Agent" : "Browser Extension"} paired successfully.`
                   : pairingStatus === "expired"
-                    ? "This pairing code expired. Generate a new code to continue."
-                    : `${pairing.clientType === "DESKTOP_AGENT" ? "Desktop Agent" : "Browser Extension"} code expires ${new Date(pairing.expiresAt).toLocaleTimeString()}.`}
+                    ? "This request expired. Request a new pairing to continue."
+                    : `${pairing.clientType === "DESKTOP_AGENT" ? "Desktop Agent" : "Browser Extension"} request expires ${new Date(pairing.expiresAt).toLocaleTimeString()}.`}
               </span>
             </div>
             {pairingMessage ? <p style={styles.error}>{pairingMessage}</p> : null}

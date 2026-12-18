@@ -1,22 +1,22 @@
 "use client";
 
 import { wm, wmStyles } from "../../lib/theme/workmapTheme";
+import type { WorkMapApiCompliancePolicy } from "../../lib/api/apiTypes";
 
 type PolicyAcknowledgementModalProps = {
   open: boolean;
   busy?: boolean;
-  policyVersion?: string;
-  collectOpenRuntime?: boolean;
-  collectDomainOpenRuntime?: boolean;
+  policy: WorkMapApiCompliancePolicy | null;
   onClose: () => void;
   onAcknowledge: () => void | Promise<void>;
 };
 
-export function PolicyAcknowledgementModal({ open, busy = false, policyVersion, collectOpenRuntime = false, collectDomainOpenRuntime = false, onClose, onAcknowledge }: PolicyAcknowledgementModalProps) {
+export function PolicyAcknowledgementModal({ open, busy = false, policy, onClose, onAcknowledge }: PolicyAcknowledgementModalProps) {
   if (!open) {
     return null;
   }
 
+  const { policyVersion, collectOpenRuntime, collectDomainOpenRuntime } = policy ?? {};
   return (
     <div style={styles.backdrop} role="presentation">
       <section aria-modal="true" role="dialog" aria-labelledby="policy-title" style={styles.modal}>
@@ -40,14 +40,29 @@ export function PolicyAcknowledgementModal({ open, busy = false, policyVersion, 
           Presence and content that a user intentionally sends inside CandidGrid are stored separately from automatic device monitoring.
         </p>
 
+        {policy ? (
+          <p style={styles.bodyText}>
+            <strong>Activity schedule:</strong>{" "}
+            {policy.workHoursOnly
+              ? `Every day, including weekends and holidays, ${policy.workdayStart}–${policy.workdayEnd}`
+              : "No restriction by time of day"}{" "}
+            ({policy.scheduleTimeZone ?? "time zone pending"}). Effective from {new Date(policy.activeFrom).toISOString().slice(0, 16).replace("T", " ")} UTC until replaced.
+            Heartbeats may continue outside these hours. The retention setting is {policy.retentionDays} days; ask your employer about deletion, backups and exports.
+          </p>
+        ) : null}
+        <p style={styles.bodyText}>
+          Owners, HR Admins, Managers and Team Leads can view permitted work summaries and live activity to review tool use and workload.
+          Contact your employer’s HR or privacy contact to question or correct a record, object or request a stop. Contacting them does not automatically pause collection.
+          Use Extension Options to exclude sensitive hostnames before browsing.
+        </p>
         <div style={styles.grid}>
           <div style={styles.panel}>
             <h3 style={styles.smallTitle}>Collected</h3>
             <ul style={styles.list}>
-              <li>Foreground App name and Focus active/focused idle duration</li>
-              <li>Focused HTTP/HTTPS hostname and Focus active/focused idle duration</li>
+              {(!policy || policy.collectAppUsage) && <li>Foreground App name and Focus active/focused idle duration</li>}
+              {(!policy || policy.collectWebsiteDomain) && <li>Focused HTTP/HTTPS hostname and Focus active/focused idle duration</li>}
               {collectOpenRuntime ? <li>App open/runtime for user-visible Windows windows, including covered or minimised windows</li> : null}
-              {collectDomainOpenRuntime ? <li>Browser Domain open/runtime, de-duplicated per hostname</li> : null}
+              {collectDomainOpenRuntime ? <li>Browser Domain open/runtime, including background tabs, de-duplicated per hostname</li> : null}
               <li>Device or browser identity, client version, time zone, heartbeat, connection and interruption events</li>
               <li>Virtual-office presence, avatar room or area, workspace status, freshness and last-seen time</li>
               <li>Notice version and confirmation timestamp</li>
@@ -72,7 +87,7 @@ export function PolicyAcknowledgementModal({ open, busy = false, policyVersion, 
           <button type="button" onClick={onClose} disabled={busy} style={styles.secondaryButton}>
             Read later
           </button>
-          <button type="button" onClick={onAcknowledge} disabled={busy} style={styles.primaryButton}>
+          <button type="button" onClick={onAcknowledge} disabled={busy || !policy} style={styles.primaryButton}>
             {busy ? "Recording confirmation..." : "Confirm I have read this notice"}
           </button>
         </div>
@@ -94,6 +109,9 @@ const styles = {
   modal: {
     ...wmStyles.elevatedCard,
     width: "min(760px, 100%)",
+    maxHeight: "calc(100dvh - 40px)",
+    overflowY: "auto" as const,
+    boxSizing: "border-box" as const,
     boxShadow: wm.shadow.overlay,
     padding: "18px",
   },

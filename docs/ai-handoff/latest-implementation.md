@@ -1,5 +1,17 @@
 # Latest Implementation Handoff
 
+## 2026-12-18 Phase 1 old-client push preflight
+
+- Scope: notice, new-pair authorisation, work-hour extension, Web and API tests. No additional product changes during preflight. No migration or client release. Prior Git base 0496956. Only these entries and the phase 1 changes belong in this push.
+- Local Web/API build, typecheck, lint and compatibility replay passed (see QA). Existing pairs do not need approval on update. Coordinate new pairing requests after both services are updated. Not a production smoke test.
+
+## 2026-12-18 Monitoring notice and pairing authorisation — phase 1
+
+- API compliance and devices modules, Web compliance panel/modal, device setup, reports, API helpers/types and focused tests. Extending hours requires explicit publication and a new policy receipt; identical hours do not publish. Previously issued windows do not expand. No automatic policy change on rollout.
+- Each new pairing needs same-company Owner/HR Admin attestation under Compliance using the request ID, not the secret code. Existing audit and pairing rows link the approving actor, time, target and resulting device. Existing credentials, tracking clients, sync, reports calculations, schema and migrations untouched.
+- Added schedule, retention-setting, scope, exclusion and interpretation guidance. Receipt is not legal consent; approval is a human check, not hardware verification. No change to retention enforcement or withdrawal handling.
+- Local focused tests and Web/API checks passed; see QA entry. No live/manual trial or deployment. Roll out API and Web together after testing; coordinate new notices with employees as a new policy can pause collection until acknowledged.
+
 ## 2026-11-18 Authorized Main Push Preflight
 
 - Brief: user explicitly requested committing and pushing the previously approved client/release repairs to main using their existing maintainer account, not the alternate coder account. This supersedes the earlier leave-uncommitted/no-push boundary only for this approved patch.

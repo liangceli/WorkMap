@@ -78,6 +78,7 @@ export class ComplianceController {
     return {
       id: policy.id,
       policyVersion: policy.policyVersion,
+      activeFrom: policy.activeFrom.toISOString(),
       workHoursOnly: policy.workHoursOnly,
       workdayStart: policy.workdayStart,
       workdayEnd: policy.workdayEnd,

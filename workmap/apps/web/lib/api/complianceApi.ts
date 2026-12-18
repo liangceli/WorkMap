@@ -40,7 +40,7 @@ export function updateCompliancePolicyWorkHours(
 ) {
   return workMapApiPatch<WorkMapApiPolicyWorkHours>(
     `/compliance/policy/${encodeURIComponent(policyId)}/work-hours`,
-    { workdayStart, workdayEnd },
+    { workdayStart, workdayEnd, confirmNewVersion: true },
     options,
   );
 }

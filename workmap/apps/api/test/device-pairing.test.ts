@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { DeviceClientType, UserRole } from "@prisma/client";
-import { ForbiddenException, UnauthorizedException } from "@nestjs/common";
+import { BadRequestException, ForbiddenException, NotFoundException, UnauthorizedException } from "@nestjs/common";
 import { DeviceClientController } from "../src/modules/devices/device-client.controller.js";
 import { DevicePairingService } from "../src/modules/devices/device-pairing.service.js";
 
@@ -13,6 +13,38 @@ const USER_ID = "33333333-3333-4333-8333-333333333333";
 const DEVICE_ID = "44444444-4444-4444-8444-444444444444";
 const SPOOFED_DEVICE_ID = "55555555-5555-4555-8555-555555555555";
 const context = { companyId: COMPANY_ID, userId: USER_ID, role: "EMPLOYEE" as const };
+const admin = { ...context, role: "OWNER" as const, userId: SPOOFED_DEVICE_ID };
+
+test("new pairings require a tenant administrator's attestation for that exact request", async () => {
+  const prisma = new PairingPrisma();
+  const service = new DevicePairingService(prisma as never);
+  const request = await service.createPairingCode(context, { clientType: "DESKTOP_AGENT", attested: true });
+  const second = await service.createPairingCode(context, { clientType: "DESKTOP_AGENT" });
+  const exchange = (code: string) => service.exchangePairingCode({ code, clientType: "DESKTOP_AGENT", attested: true });
+  await assert.rejects(exchange(request.code), ForbiddenException);
+  assert.equal(prisma.pairingCodes[0].usedAt, null);
+  assert.equal(prisma.devices.length, 0);
+  assert.equal((await service.getPairingStatus(context, request.id)).approved, false);
+  await assert.rejects(service.reviewPairing(context, request.id), ForbiddenException);
+  await assert.rejects(service.approvePairing(context, request.id, { attested: true }), ForbiddenException);
+  await assert.rejects(service.approvePairing({ ...admin, companyId: DEVICE_ID }, request.id, { attested: true }), NotFoundException);
+  await assert.rejects(service.approvePairing(admin, request.id, { attested: "true" }), BadRequestException);
+  const preview = await service.reviewPairing(admin, request.id);
+  assert.equal(preview.clientType, "DESKTOP_AGENT");
+  assert.ok(!("code" in preview) && !("codeHash" in preview));
+  await service.approvePairing(admin, request.id, { attested: true });
+  await service.approvePairing(admin, request.id.toUpperCase(), { attested: true });
+  assert.equal(prisma.audits.length, 1);
+  assert.equal((await service.getPairingStatus(context, request.id)).approved, true);
+  await assert.rejects(exchange(second.code), ForbiddenException);
+  const paired = await exchange(request.code);
+  assert.equal(prisma.audits[0].actorUserId, admin.userId);
+  assert.equal(prisma.audits[0].targetUserId, context.userId);
+  assert.equal(prisma.audits[0].resourceId, request.id);
+  assert.equal(prisma.pairingCodes[0].deviceId, paired.device.id);
+  assert.ok(!JSON.stringify(prisma.audits).includes(request.code));
+  await assert.rejects(service.approvePairing(admin, request.id, { attested: true }), NotFoundException);
+});
 
 test("pairing code is tenant/user bound, short-lived, one-time and credential is hash-only", async () => {
   const prisma = new PairingPrisma();
@@ -25,6 +57,7 @@ test("pairing code is tenant/user bound, short-lived, one-time and credential is
 
   await assert.rejects(() => service.exchangePairingCode({ code: pairing.code, clientType: "BROWSER_EXTENSION" }), UnauthorizedException);
   assert.equal((await service.getPairingStatus(context, pairing.id)).status, "pending");
+  await service.approvePairing(admin, pairing.id, { attested: true });
   const exchanged = await service.exchangePairingCode({ code: pairing.code, clientType: "DESKTOP_AGENT", os: "WINDOWS", hostname: "WM-PC", agentVersion: "alpha" });
   assert.match(exchanged.credential, /^wmdev_/);
   assert.equal(exchanged.clientType, DeviceClientType.DESKTOP_AGENT);
@@ -45,10 +78,12 @@ test("expired/invalid codes fail and revoked device credential immediately fails
   const service = new DevicePairingService(prisma as never);
   const pairing = await service.createPairingCode(context, { clientType: "BROWSER_EXTENSION" });
   prisma.pairingCodes[0]!.expiresAt = new Date(Date.now() - 1);
+  await assert.rejects(service.approvePairing(admin, pairing.id, { attested: true }), NotFoundException);
   await assert.rejects(() => service.exchangePairingCode({ code: pairing.code }), UnauthorizedException);
   await assert.rejects(() => service.exchangePairingCode({ code: "AAAA-BBBB" }), UnauthorizedException);
 
   const valid = await service.createPairingCode(context, { clientType: "BROWSER_EXTENSION" });
+  await service.approvePairing({ ...admin, role: "HR_ADMIN" }, valid.id, { attested: true });
   const exchanged = await service.exchangePairingCode({
     code: valid.code,
     clientType: "BROWSER_EXTENSION",
@@ -103,6 +138,15 @@ test("device-client endpoints bind uploaded usage to the credential device conte
 });
 
 class PairingPrisma {
+  async $queryRaw() { return []; }
+  audits: any[] = [];
+  auditLog = {
+    create: async ({ data }: any) => { this.audits.push(data); return data; },
+    findFirst: async ({ where }: any) => this.audits.find((row) =>
+      row.companyId === where.companyId && row.targetUserId === where.targetUserId &&
+      row.action === where.action && row.resourceType === where.resourceType &&
+      row.resourceId === where.resourceId && row.actorUserId != null) ?? null,
+  };
   pairingCodes: any[] = [];
   devices: any[] = [];
   credentials: any[] = [];
@@ -115,7 +159,12 @@ class PairingPrisma {
       this.pairingCodes.push(row); return row;
     },
     findUnique: async ({ where }: any) => this.pairingCodes.find((row) => row.codeHash === where.codeHash) ?? null,
-    findFirst: async ({ where }: any) => this.pairingCodes.find((row) => row.id === where.id && row.companyId === where.companyId && row.userId === where.userId) ?? null,
+    findFirst: async ({ where }: any) => {
+      const row = this.pairingCodes.find((item) => item.id === where.id.toLowerCase() && item.companyId === where.companyId &&
+        (!where.userId || item.userId === where.userId) && (where.usedAt !== null || item.usedAt === null) &&
+        (!where.expiresAt || item.expiresAt > where.expiresAt.gt));
+      return row ? { ...row, user: { displayName: "Test user" } } : null;
+    },
     updateMany: async ({ where, data }: any) => {
       const row = this.pairingCodes.find((item) => item.id === where.id && item.usedAt === null && item.expiresAt > where.expiresAt.gt);
       if (!row) return { count: 0 };

@@ -10,26 +10,77 @@ import {
   ComplianceService,
   nextPolicyVersion,
 } from "../src/modules/compliance/compliance.service.js";
+import { TrackingV2PolicyService } from "../src/modules/devices/tracking-v2-policy.service.js";
 
 const COMPANY_ID = "11111111-1111-4111-8111-111111111111";
 const POLICY_ID = "22222222-2222-4222-8222-222222222222";
 
-test("an authorised policy administrator can extend active work hours to 23:00", async () => {
-  const prisma = new CompliancePrisma();
+test("extending hours versions the notice without copying its receipt or changing the old schedule", async () => {
+  const prisma = new OpenRuntimePrisma();
   const service = new ComplianceService(prisma as any);
-
+  const old = await prisma.monitoringPolicy.findFirst();
   const result = await service.updatePolicyWorkHours(
     context("OWNER"),
     POLICY_ID,
-    { workdayStart: "09:00", workdayEnd: "23:00" },
+    { workdayStart: "08:00", workdayEnd: "23:00", confirmNewVersion: true },
   );
 
-  assert.equal(result.workdayStart, "09:00");
-  assert.equal(result.workdayEnd, "23:00");
-  assert.deepEqual(prisma.lastUpdate, {
-    workdayStart: "09:00",
-    workdayEnd: "23:00",
+  assert.notEqual(result.id, old.id);
+  assert.equal(result.policyVersion, "v2");
+  assert.equal(result.workdayStart, "08:00");
+  for (const key of ["name", "companyId", "workdayEnd", "workHoursOnly", "scheduleTimeZone",
+    "collectAppUsage", "collectWebsiteDomain", "collectOpenRuntime", "collectDomainOpenRuntime",
+    "retentionDays", "employeeCanViewOwnData"] as const) assert.equal(result[key], old[key]);
+  assert.deepEqual(await prisma.monitoringPolicy.findFirst(), old);
+  assert.deepEqual(prisma.acknowledgements, [{ monitoringPolicyId: POLICY_ID }]);
+});
+
+test("neither client can obtain an extended lease using a receipt for the previous policy", async () => {
+  const prisma = new OpenRuntimePrisma();
+  const updated = await new ComplianceService(prisma as any).updatePolicyWorkHours(
+    context("OWNER"), POLICY_ID,
+    { workdayStart: "08:00", workdayEnd: "23:00", confirmNewVersion: true },
+  );
+  for (const clientType of ["DESKTOP_AGENT", "BROWSER_EXTENSION"] as const) {
+    const device = {
+      ...context("EMPLOYEE"), clientType, deviceId: "device", credentialId: "credential",
+      workstationId: "workstation", protocolActivatedAt: new Date(),
+      browserName: clientType === "BROWSER_EXTENSION" ? "EDGE" as const : null,
+    };
+    let receipt = POLICY_ID;
+    const tracking = new TrackingV2PolicyService({
+      device: { findFirst: async () => device },
+      monitoringPolicy: { findFirst: async () => updated },
+      policyAcknowledgement: { findUnique: async ({ where }: any) =>
+        where.userId_monitoringPolicyId.monitoringPolicyId === receipt ? { acknowledgedAt: new Date() } : null },
+      devicePolicyLease: {
+        findFirst: async () => null,
+        create: async ({ data }: any) => ({ ...data, id: "new-lease" }),
+      },
+    } as any);
+    const waiting = await tracking.getTrackingPolicy(device);
+    assert.equal(waiting.acknowledgementState, "REQUIRED");
+    assert.equal(waiting.policyLeaseId, null);
+    assert.deepEqual(waiting.allowedUtcWindows, []);
+    receipt = updated.id;
+    const ready = await tracking.getTrackingPolicy(device);
+    assert.equal(ready.acknowledgementState, "ACKNOWLEDGED");
+    assert.equal(ready.policyLeaseId, "new-lease");
+    assert.ok(ready.allowedUtcWindows.length > 0);
+  }
+});
+
+test("saving identical hours is a no-op; expanding requires an explicit publication decision", async () => {
+  const prisma = new CompliancePrisma();
+  const service = new ComplianceService(prisma as any);
+  const same = await service.updatePolicyWorkHours(context("OWNER"), POLICY_ID, {
+    workdayStart: "09:00", workdayEnd: "17:00",
   });
+  assert.equal(same.id, POLICY_ID);
+  await assert.rejects(service.updatePolicyWorkHours(context("OWNER"), POLICY_ID, {
+    workdayStart: "09:00", workdayEnd: "23:00",
+  }), BadRequestException);
+  assert.equal(prisma.lastUpdate, null);
 });
 
 test("employees cannot change monitoring work hours", async () => {
@@ -103,7 +154,7 @@ test("an in-place work-hours update cannot narrow an already issued policy lease
     service.updatePolicyWorkHours(
       context("OWNER"),
       POLICY_ID,
-      { workdayStart: "10:00", workdayEnd: "17:00" },
+      { workdayStart: "10:00", workdayEnd: "17:00", confirmNewVersion: true },
     ),
     BadRequestException,
   );

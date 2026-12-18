@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ForbiddenException,
   Injectable,
+  NotFoundException,
   UnauthorizedException,
 } from "@nestjs/common";
 import {
@@ -11,12 +12,13 @@ import {
   Prisma,
   WorkstationPairingMode,
 } from "@prisma/client";
-import { canViewDeviceHealth, type RequestContext, type WorkMapRole } from "@workmap/auth";
+import { canManageCompliance, canViewDeviceHealth, type RequestContext, type WorkMapRole } from "@workmap/auth";
 import { createHash, createHmac, randomBytes, randomInt } from "node:crypto";
 import { PrismaService } from "../prisma/prisma.service.js";
 import type { DeviceRequestContext } from "./device-context.js";
 
 const PAIRING_CODE_TTL_MS = 10 * 60 * 1000;
+const PAIRING_APPROVAL = "DEVICE_PAIRING_AUTHORISED";
 const CREDENTIAL_PREFIX = "wmdev_";
 const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const CLIENT_TYPES = new Set<string>(Object.values(DeviceClientType));
@@ -85,14 +87,66 @@ export class DevicePairingService {
     throw new BadRequestException("Unable to create a unique pairing code.");
   }
 
+  private async pendingRequest(db: Prisma.TransactionClient, context: RequestContext, id: string) {
+    if (!canManageCompliance(context)) throw new ForbiddenException("Policy administrator required.");
+    const request = await db.devicePairingCode.findFirst({
+      where: { id, companyId: context.companyId, usedAt: null, expiresAt: { gt: new Date() } },
+      select: { id: true, userId: true, clientType: true, workstationMode: true, expiresAt: true,
+        user: { select: { displayName: true } } },
+    });
+    if (!request) throw new NotFoundException("Pairing request not found, expired or already used.");
+    return request;
+  }
+
+  async reviewPairing(context: RequestContext, id: string) {
+    const request = await this.pendingRequest(this.prisma, context, id);
+    return {
+      id: request.id,
+      employee: request.user.displayName,
+      clientType: request.clientType,
+      replacement: request.clientType === DeviceClientType.DESKTOP_AGENT &&
+        request.workstationMode === WorkstationPairingMode.EXISTING,
+      expiresAt: request.expiresAt.toISOString(),
+    };
+  }
+
+  async approvePairing(context: RequestContext, id: string, input: unknown) {
+    if (!canManageCompliance(context)) throw new ForbiddenException("Policy administrator required.");
+    if (readObject(input, "Confirmation required.").attested !== true) {
+      throw new BadRequestException("Confirm device ownership or management and monitoring authority.");
+    }
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw(Prisma.sql`SELECT "id" FROM "DevicePairingCode"
+        WHERE "id" = ${id}::uuid AND "companyId" = ${context.companyId}::uuid FOR UPDATE`);
+      const request = await this.pendingRequest(tx, context, id);
+      if (!await this.pairingApproved(tx, context.companyId, request.userId, request.id)) {
+        await tx.auditLog.create({
+          data: {
+            companyId: context.companyId, actorUserId: context.userId, targetUserId: request.userId,
+            action: PAIRING_APPROVAL, resourceType: "DevicePairingCode", resourceId: request.id,
+            metadata: { clientType: request.clientType, statement: "COMPANY_MANAGED_AND_AUTHORISED_V1" },
+          },
+        });
+      }
+      return { id: request.id, approved: true };
+    });
+  }
+
+  // The pairing row binds this one approval to the device ID on successful exchange.
+  private async pairingApproved(db: Prisma.TransactionClient, companyId: string, userId: string, id: string) {
+    return Boolean(await db.auditLog.findFirst({
+      where: { companyId, targetUserId: userId, actorUserId: { not: null },
+        action: PAIRING_APPROVAL, resourceType: "DevicePairingCode", resourceId: id },
+      select: { id: true },
+    }));
+  }
+
   async exchangePairingCode(input: unknown) {
     const body = readObject(input, "Pairing request must be an object.");
     const normalizedCode = normalizeCode(readRequiredString(body.code, "code"));
     const codeHash = hashPairingCode(normalizedCode);
     const pairing = await this.prisma.devicePairingCode.findUnique({ where: { codeHash } });
-    const now = new Date();
-
-    if (!pairing || pairing.usedAt || pairing.expiresAt <= now) {
+    if (!pairing || pairing.usedAt || pairing.expiresAt <= new Date()) {
       throw new UnauthorizedException("Pairing code is invalid, expired, or already used.");
     }
     const requestedClientType = readClientType(body.clientType);
@@ -115,6 +169,10 @@ export class DevicePairingService {
           Prisma.sql`SELECT "id" FROM "DevicePairingCode" WHERE "id" = ${pairing.id}::uuid FOR UPDATE`,
         );
       }
+      if (!await this.pairingApproved(tx, pairing.companyId, pairing.userId, pairing.id)) {
+        throw new ForbiddenException("This pairing request is awaiting device authorisation.");
+      }
+      const now = new Date();
       const claimed = await tx.devicePairingCode.updateMany({
         where: { id: pairing.id, usedAt: null, expiresAt: { gt: now } },
         data: { usedAt: now },
@@ -264,6 +322,7 @@ export class DevicePairingService {
       workstationMode: pairing.workstationMode,
       workstationId: pairing.workstationId,
       status,
+      approved: status === "pending" && await this.pairingApproved(this.prisma, context.companyId, context.userId, pairing.id),
       expiresAt: pairing.expiresAt.toISOString(),
       deviceId: status === "paired" ? pairing.deviceId : null,
     };

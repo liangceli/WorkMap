@@ -4,7 +4,33 @@ import test from "node:test";
 import {
   enableComplianceDomainOpenRuntime,
   enableComplianceOpenRuntime,
+  updateCompliancePolicyWorkHours,
 } from "../lib/api/complianceApi.js";
+import { approveDevicePairing, reviewDevicePairing } from "../lib/api/devicesApi.js";
+
+test("schedule publication and administrator approval use separate explicit confirmations", async () => {
+  const originalFetch = globalThis.fetch;
+  const calls: unknown[] = [];
+  globalThis.fetch = async (input, init) => {
+    calls.push([new URL(String(input)).pathname, init?.method ?? "GET",
+      init?.body ? JSON.parse(String(init.body)) : null]);
+    return Response.json({});
+  };
+  try {
+    const options = { baseUrl: "https://api.workmap.test", token: "test-token" };
+    await updateCompliancePolicyWorkHours("policy-v1", "08:00", "18:00", options);
+    await reviewDevicePairing("request-id", options);
+    await approveDevicePairing("request-id", options);
+    assert.deepEqual(calls, [
+      ["/compliance/policy/policy-v1/work-hours", "PATCH",
+        { workdayStart: "08:00", workdayEnd: "18:00", confirmNewVersion: true }],
+      ["/devices/pairing-codes/request-id/review", "GET", null],
+      ["/devices/pairing-codes/request-id/approve", "POST", { attested: true }],
+    ]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
 
 test("open/runtime enablement creates a new policy version through the compliance API", async () => {
   const originalFetch = globalThis.fetch;

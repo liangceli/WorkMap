@@ -1,5 +1,18 @@
 # Latest QA Handoff
 
+## 2026-12-18 Phase 1 old-client push preflight QA
+
+- Local targeted suites: 69 API, 23 Web, 57 Desktop 0.6.12 and 51 Extension 0.5.20 passed. Historical client sources/tests loaded directly from 570f04d in memory. Web/API typecheck, lint, build passed with the existing Next ESLint plugin warning.
+- On synthetic fixtures, paired through 0496956 and switched to candidate API using historical client transports (Desktop 0.6.12/0.6.13, Edge 0.5.18 through 0.5.21). Verified credential reuse, receipt, unchanged windows, renewal, heartbeat, late upload, duplicate handling, out-of-window rejection, 10s once in the scoped report, and blocked then approved new pairing. In-process transport and mocked persistence; not a real machine or PostgreSQL test.
+- Pre-existing tracking-reports-verification July fixture fails the 31-day check at current time on baseline and candidate. Unchanged suite passes with a July 30 process clock; report access and platform isolation passed separately at current time. No rule changes. No compatibility blocker for the scoped Git push. Live deployment, device and database smoke testing remain unverified.
+
+## 2026-12-18 Monitoring notice and pairing authorisation — phase 1 QA
+
+- Web/API changes only. No blocking defect found in focused tests. Repeated approval now uses the canonical request UUID. No change to current policy on install, existing device credentials, client code, schema, sync or totals.
+- Local node --import tsx --test: API 64 (work hours, pairing and tracking V2), Web 23 (policy, reports and live signals), Desktop 44 and Extension 47 (focused collection, storage and recovery). API and Web npm.cmd run typecheck, lint and build passed; Web typecheck used --incremental false. Next reported its ESLint plugin warning. Notice rendering checked locally.
+- In-memory checks of 0.6.12 and 0.5.20 policy gates from 570f04d passed normal, unextended, pending receipt, confirmed extension and closing boundary cases. Delayed App/Domain focus and runtime checked against original lease windows at the API validator, not a live upload.
+- Staging only recommended: exercise employee/admin approval, expiry and same-tenant access on real PostgreSQL, then verify existing paired clients and acknowledgement renewal with a test account. Old offline leases can remain usable within their prior windows until expiry. No interactive, production or real-device test performed.
+
 ## 2026-11-18 Authorized Main Push Preflight QA
 
 - Reviewed: the previously approved 24-file client recovery/release patch and the user's explicit main-push authorization. No new runtime implementation is introduced by this publishing step.

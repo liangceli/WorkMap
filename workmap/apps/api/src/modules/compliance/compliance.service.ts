@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   NotFoundException,
@@ -149,21 +150,7 @@ export class ComplianceService {
       );
     }
 
-    const policy = await this.prisma.monitoringPolicy.findFirst({
-      where: {
-        companyId: context.companyId,
-        activeFrom: { lte: new Date() },
-      },
-      orderBy: { activeFrom: "desc" },
-      select: {
-        id: true,
-        policyVersion: true,
-        workHoursOnly: true,
-        workdayStart: true,
-        workdayEnd: true,
-        scheduleTimeZone: true,
-      },
-    });
+    const policy = await this.getActivePolicy(context.companyId);
     if (!policy || policy.id !== monitoringPolicyId) {
       throw new NotFoundException("Active monitoring policy not found.");
     }
@@ -177,7 +164,7 @@ export class ComplianceService {
       clockMinutes(workdayEnd) < clockMinutes(policy.workdayEnd)
     ) {
       throw new BadRequestException(
-        "The current policy lease can only be extended. Create a new policy version before narrowing work hours.",
+        "Only extensions are supported here. Narrowing requires separate handling of outstanding policy leases.",
       );
     }
     if (
@@ -187,18 +174,46 @@ export class ComplianceService {
       return policy;
     }
 
-    return this.prisma.monitoringPolicy.update({
-      where: { id: policy.id },
-      data: { workdayStart, workdayEnd },
-      select: {
-        id: true,
-        policyVersion: true,
-        workHoursOnly: true,
-        workdayStart: true,
-        workdayEnd: true,
-        scheduleTimeZone: true,
-      },
+    if (body.confirmNewVersion !== true) {
+      throw new BadRequestException("Confirm publication of a new notice before extending the schedule.");
+    }
+    // Existing leases and receipts must keep pointing to the original schedule.
+    const versions = await this.prisma.monitoringPolicy.findMany({
+      where: { companyId: context.companyId },
+      select: { policyVersion: true },
     });
+    const current = await this.getActivePolicy(context.companyId);
+    if (current.id !== monitoringPolicyId) {
+      throw new ConflictException("The active policy changed. Reload the notice and review the hours.");
+    }
+    try {
+      return await this.prisma.monitoringPolicy.create({
+        data: {
+          companyId: context.companyId,
+          name: current.name,
+          collectAppUsage: current.collectAppUsage,
+          collectWebsiteDomain: current.collectWebsiteDomain,
+          collectOpenRuntime: current.collectOpenRuntime,
+          collectDomainOpenRuntime: current.collectDomainOpenRuntime,
+          collectFullUrl: current.collectFullUrl,
+          collectScreenshots: current.collectScreenshots,
+          collectKeystrokes: current.collectKeystrokes,
+          workHoursOnly: current.workHoursOnly,
+          workdayStart,
+          workdayEnd,
+          scheduleTimeZone: current.scheduleTimeZone,
+          retentionDays: current.retentionDays,
+          employeeCanViewOwnData: current.employeeCanViewOwnData,
+          policyVersion: nextPolicyVersion(versions.map((item) => item.policyVersion)),
+          activeFrom: new Date(Math.max(Date.now(), current.activeFrom.getTime() + 1)),
+        },
+      });
+    } catch (error) {
+      if (error && typeof error === "object" && "code" in error && error.code === "P2002") {
+        throw new ConflictException("The policy version changed. Reload the notice and review the hours.");
+      }
+      throw error;
+    }
   }
 
   async enableOpenRuntimeCollection(
