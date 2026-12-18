@@ -58,6 +58,29 @@ test("extended Adelaide test schedule remains open until 23:00 local time", () =
   );
 });
 
+test("09:00–17:30 Adelaide replaces the longer window on refresh without rewriting queued evidence", () => {
+  for (const [start, end] of [
+    ["2026-07-19T23:30:00Z", "2026-07-20T08:00:00Z"],
+    ["2026-12-17T22:30:00Z", "2026-12-18T07:00:00Z"],
+  ] as const) {
+    const issuedAt = new Date(Date.parse(start) - 60_000);
+    const expiresAt = new Date(issuedAt.getTime() + 86_400_000);
+    const earlier = { ...policy, workdayEnd: "17:30" };
+    const original = { ...policy, workdayEnd: "21:33" };
+    const allowedUtcWindows = buildAllowedUtcWindows({ issuedAt, expiresAt, ...original });
+    const lease = { issuedAt, expiresAt, allowedUtcWindows, windowSetHash: createWindowSetHash(allowedUtcWindows) };
+    const windows = buildAllowedUtcWindows({ issuedAt, expiresAt, ...earlier });
+    assert.equal(leaseWindowSetMatchesPolicy(lease, original), true);
+    assert.equal(leaseWindowSetMatchesPolicy(lease, earlier), false);
+    assert.deepEqual(windows, [{ startsAt: new Date(start).toISOString(), endsAt: new Date(end).toISOString() }]);
+    assert.equal(isInstantInsidePolicyWindowsV2(start, windows), true);
+    assert.equal(isInstantInsidePolicyWindowsV2(end, windows), false);
+    const pending = { startedAt: end, endedAt: new Date(Date.parse(end) + 1000).toISOString() };
+    assert.equal(isIntervalInsidePolicyWindowsV2(pending, windows), false);
+    assert.equal(isIntervalInsidePolicyWindowsV2(pending, lease.allowedUtcWindows), true);
+  }
+});
+
 test("stale stored lease windows are not reused", () => {
   const issuedAt = new Date("2026-07-19T08:12:19.000Z");
   const expiresAt = new Date("2026-07-20T08:12:19.000Z");

@@ -1,5 +1,11 @@
 # Latest QA Handoff
 
+## 2026-12-18 Earlier end for future collection windows QA
+
+- API 71 and Web 23 targeted tests passed (hours, pairing, lease boundaries, sync and reports). Both passed typecheck, lint and build. Web build retains the existing ESLint plugin warning.
+- Historical Desktop 0.6.12 (57 tests) and Extension 0.5.20 (51 tests) passed. Simulated existing credentials and receipt, 09:00-17:30 Adelaide refresh, delayed/duplicate and invalid uploads with Desktop 0.6.12/0.6.13 and Extension 0.5.19/0.5.20/0.5.21. New windows exclude 17:30 in summer and winter.
+- No employee machine or production mutation tested pre-push. Verify the saved company window and unchanged version on reload after deployment; previously issued permissions can persist until refresh or expiry.
+
 ## 2026-12-18 Phase 1 old-client push preflight QA
 
 - Local targeted suites: 69 API, 23 Web, 57 Desktop 0.6.12 and 51 Extension 0.5.20 passed. Historical client sources/tests loaded directly from 570f04d in memory. Web/API typecheck, lint, build passed with the existing Next ESLint plugin warning.

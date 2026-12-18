@@ -160,20 +160,61 @@ export class ComplianceService {
       );
     }
     if (
-      clockMinutes(workdayStart) > clockMinutes(policy.workdayStart) ||
-      clockMinutes(workdayEnd) < clockMinutes(policy.workdayEnd)
-    ) {
-      throw new BadRequestException(
-        "Only extensions are supported here. Narrowing requires separate handling of outstanding policy leases.",
-      );
-    }
-    if (
       policy.workdayStart === workdayStart &&
       policy.workdayEnd === workdayEnd
     ) {
       return policy;
     }
 
+    // Limit future leases only. Already issued windows remain evidence for offline uploads.
+    if (body.confirmEarlierEnd === true) {
+      if (body.previousWorkdayEnd !== policy.workdayEnd) {
+        throw new ConflictException("The schedule changed. Reload and review the current hours.");
+      }
+      if (body.confirmNewVersion === true || workdayStart !== policy.workdayStart ||
+          clockMinutes(workdayEnd) >= clockMinutes(policy.workdayEnd)) {
+        throw new BadRequestException("Only the end time can move earlier with this confirmation.");
+      }
+      return this.prisma.$transaction(async (tx) => {
+        const updated = await tx.monitoringPolicy.updateMany({
+          where: {
+            id: policy.id,
+            companyId: context.companyId,
+            workHoursOnly: true,
+            workdayStart,
+            workdayEnd: policy.workdayEnd,
+            company: { policies: { none: { activeFrom: { gt: policy.activeFrom, lte: new Date() } } } },
+          },
+          data: { workdayEnd },
+        });
+        if (updated.count !== 1) {
+          throw new ConflictException("The schedule changed. Reload and review the current hours.");
+        }
+        await tx.auditLog.create({
+          data: {
+            companyId: context.companyId,
+            actorUserId: context.userId,
+            action: "MONITORING_WORKDAY_END_REDUCED",
+            resourceType: "MonitoringPolicy",
+            resourceId: policy.id,
+            metadata: {
+              policyVersion: policy.policyVersion,
+              scheduleTimeZone: policy.scheduleTimeZone,
+              workdayStart,
+              previousWorkdayEnd: policy.workdayEnd,
+              workdayEnd,
+            },
+          },
+        });
+        return { ...policy, workdayEnd };
+      });
+    }
+    if (
+      clockMinutes(workdayStart) > clockMinutes(policy.workdayStart) ||
+      clockMinutes(workdayEnd) < clockMinutes(policy.workdayEnd)
+    ) {
+      throw new BadRequestException("To shorten the schedule, keep the start time and confirm an earlier end.");
+    }
     if (body.confirmNewVersion !== true) {
       throw new BadRequestException("Confirm publication of a new notice before extending the schedule.");
     }
@@ -183,7 +224,7 @@ export class ComplianceService {
       select: { policyVersion: true },
     });
     const current = await this.getActivePolicy(context.companyId);
-    if (current.id !== monitoringPolicyId) {
+    if (current.id !== monitoringPolicyId || current.workdayEnd !== policy.workdayEnd) {
       throw new ConflictException("The active policy changed. Reload the notice and review the hours.");
     }
     try {

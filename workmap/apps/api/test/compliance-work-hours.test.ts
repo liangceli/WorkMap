@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   NotFoundException,
 } from "@nestjs/common";
@@ -68,6 +69,44 @@ test("neither client can obtain an extended lease using a receipt for the previo
     assert.equal(ready.policyLeaseId, "new-lease");
     assert.ok(ready.allowedUtcWindows.length > 0);
   }
+});
+
+test("an earlier end only changes the cutoff and audits it alongside the write", async () => {
+  const base = new OpenRuntimePrisma();
+  const policy = { ...await base.monitoringPolicy.findFirst(), policyVersion: "v3", workdayEnd: "21:33" };
+  const audit: any[] = [];
+  let count = 1;
+  const service = new ComplianceService({
+    monitoringPolicy: { findFirst: async () => ({ ...policy }) },
+    $transaction: async (run: any) => run({
+      monitoringPolicy: { updateMany: async ({ where, data }: any) => {
+        assert.equal(where.companyId, COMPANY_ID);
+        assert.equal(where.id, POLICY_ID);
+        assert.equal(where.workdayStart, policy.workdayStart);
+        assert.equal(where.workdayEnd, policy.workdayEnd);
+        assert.deepEqual(data, { workdayEnd: "17:30" });
+        return { count };
+      } },
+      auditLog: { create: async ({ data }: any) => audit.push(data) },
+    }),
+  } as any);
+  const change = { workdayStart: "09:00", workdayEnd: "17:30", previousWorkdayEnd: "21:33", confirmEarlierEnd: true };
+  const save = (input: unknown) => service.updatePolicyWorkHours(context("OWNER"), POLICY_ID, input);
+  await assert.rejects(save({ ...change, previousWorkdayEnd: "20:00" }), ConflictException);
+  await assert.rejects(save({ ...change, confirmNewVersion: true }), BadRequestException);
+  await assert.rejects(save({ ...change, confirmEarlierEnd: false, confirmNewVersion: true }), BadRequestException);
+  await assert.rejects(save({ ...change, workdayStart: "08:00" }), BadRequestException);
+  await assert.rejects(save({ ...change, workdayEnd: "22:00" }), BadRequestException);
+  await assert.rejects(service.updatePolicyWorkHours(context("EMPLOYEE"), POLICY_ID, change), ForbiddenException);
+  count = 0;
+  await assert.rejects(save(change), ConflictException);
+  assert.equal(audit.length, 0);
+  count = 1;
+  assert.deepEqual(await save(change), { ...policy, workdayEnd: "17:30" });
+  assert.equal(audit.length, 1);
+  assert.equal(audit[0].resourceId, POLICY_ID);
+  assert.equal(audit[0].metadata.previousWorkdayEnd, "21:33");
+  assert.equal(audit[0].metadata.workdayEnd, "17:30");
 });
 
 test("saving identical hours is a no-op; expanding requires an explicit publication decision", async () => {

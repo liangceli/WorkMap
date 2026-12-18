@@ -1,5 +1,10 @@
 # Latest Implementation Handoff
 
+## 2026-12-18 Earlier end for future collection windows
+
+- ComplianceService, CompliancePolicyPanel and complianceApi: a policy administrator can confirm a strictly earlier end with the same start and expected previous end. Tenant-scoped conditional update and audit share one transaction. Extensions still require a new notice.
+- Existing policy ID, receipts, pairing, previously issued UTC windows and pending uploads stay intact. No schema, client, time zone, day or default changes. See QA below in latest-qa.md; verify the intended workspace after rollout. Offline leases can last 24h from issue.
+
 ## 2026-12-18 Phase 1 old-client push preflight
 
 - Scope: notice, new-pair authorisation, work-hour extension, Web and API tests. No additional product changes during preflight. No migration or client release. Prior Git base 0496956. Only these entries and the phase 1 changes belong in this push.

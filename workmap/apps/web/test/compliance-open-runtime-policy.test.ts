@@ -19,11 +19,14 @@ test("schedule publication and administrator approval use separate explicit conf
   try {
     const options = { baseUrl: "https://api.workmap.test", token: "test-token" };
     await updateCompliancePolicyWorkHours("policy-v1", "08:00", "18:00", options);
+    await updateCompliancePolicyWorkHours("policy-v1", "09:00", "17:30", options, "21:33");
     await reviewDevicePairing("request-id", options);
     await approveDevicePairing("request-id", options);
     assert.deepEqual(calls, [
       ["/compliance/policy/policy-v1/work-hours", "PATCH",
         { workdayStart: "08:00", workdayEnd: "18:00", confirmNewVersion: true }],
+      ["/compliance/policy/policy-v1/work-hours", "PATCH",
+        { workdayStart: "09:00", workdayEnd: "17:30", previousWorkdayEnd: "21:33", confirmEarlierEnd: true }],
       ["/devices/pairing-codes/request-id/review", "GET", null],
       ["/devices/pairing-codes/request-id/approve", "POST", { attested: true }],
     ]);

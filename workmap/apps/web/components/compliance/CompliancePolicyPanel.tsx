@@ -169,11 +169,15 @@ export function CompliancePolicyPanel() {
     );
   };
 
+  const earlierEnd = policy && workdayStart === policy.workdayStart &&
+    workdayEnd > workdayStart && workdayEnd < policy.workdayEnd;
+
   const saveWorkHours = async () => {
     if (!policy) return;
     if (policy.workdayStart === workdayStart && policy.workdayEnd === workdayEnd) return;
-    if (!window.confirm(
-      `Publish a new notice for ${workdayStart}–${workdayEnd} (${policy.scheduleTimeZone ?? "time zone pending"}) every day? All affected employees must confirm receipt again. Collection may pause even during their previous hours. Offline clients may still use their previous window until it expires.`,
+    if (!window.confirm(earlierEnd
+      ? `Shorten daily collection to ${workdayStart}–${workdayEnd} (${policy.scheduleTimeZone ?? "time zone pending"})? Existing pairings and notice receipts stay valid. Devices switch on refresh. Offline devices may use previous hours until their existing authorisation expires (up to 24 hours).`
+      : `Publish a new notice for ${workdayStart}–${workdayEnd} (${policy.scheduleTimeZone ?? "time zone pending"}) every day? All affected employees must confirm receipt again. Collection may pause even during their previous hours. Offline clients may still use their previous window until it expires.`,
     )) return;
 
     const auth = await getWorkMapApiAuthOptions();
@@ -188,6 +192,7 @@ export function CompliancePolicyPanel() {
       workdayStart,
       workdayEnd,
       auth.options,
+      earlierEnd ? policy.workdayEnd : undefined,
     );
     setSavingWorkHours(false);
 
@@ -200,8 +205,9 @@ export function CompliancePolicyPanel() {
     if (result.data.id !== policy.id) setAcknowledgedAt(null);
     setWorkdayStart(result.data.workdayStart);
     setWorkdayEnd(result.data.workdayEnd);
-    setStatusText(
-      `Notice ${result.data.policyVersion} published. Employees must review and confirm receipt before the extended hours apply.`,
+    setStatusText(earlierEnd
+      ? `Earlier end saved. Devices switch to ${result.data.workdayEnd} on refresh. Existing pairings and notice receipts stay valid.`
+      : `Notice ${result.data.policyVersion} published. Employees must review and confirm receipt before the extended hours apply.`,
     );
   };
 
@@ -313,7 +319,7 @@ export function CompliancePolicyPanel() {
               {policy.workdayStart}-{policy.workdayEnd} {policy.scheduleTimeZone ?? "time zone pending"}
             </h2>
             <p style={styles.panelText}>
-              This window repeats daily, including weekends and holidays. Device health and secure heartbeats may continue outside it. Extending these hours creates a new notice requiring fresh confirmation. This control cannot shorten outstanding permissions.
+              This window repeats daily, including weekends and holidays. Device health and secure heartbeats may continue outside it. An earlier end applies on device refresh without new confirmation. Extending these hours creates a new notice requiring fresh confirmation.
             </p>
           </div>
           {canManageWorkHours ? (
@@ -345,7 +351,7 @@ export function CompliancePolicyPanel() {
                   (workdayStart === policy.workdayStart && workdayEnd === policy.workdayEnd)}
                 style={styles.primaryButton}
               >
-                {savingWorkHours ? "Publishing..." : "Review and extend hours"}
+                {savingWorkHours ? "Saving..." : earlierEnd ? "Review earlier end" : "Review and extend hours"}
               </button>
             </div>
           ) : null}
